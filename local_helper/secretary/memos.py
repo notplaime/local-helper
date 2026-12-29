@@ -17,6 +17,7 @@ from .. import authorization, erase, sensitive
 from ..contracts import Conflict, Memo, Result
 from ..gateway import Erased, afresh
 from ..inference import ModelUnavailable
+from ..projections import voice
 from . import AUDIT_MEMO, INBOX, PROACTIVE, REMINDER, authority, consent, decisions, ledger, steps, when
 from . import kernel, tools
 from .when import day_time
@@ -55,9 +56,8 @@ def chunks(segments: list[dict]) -> list[list[dict]]:
 # A projection can lag behind an incoming edit or deletion. Check the authoritative head even before dequeue.
 _READY = (
     "SELECT r.seq AS record_seq, r.source_id, r.ext_id, r.device_id, r.t_event, r.tz_offset_min,"
-    " v.audio_sha256, v.segments, v.names FROM voice_transcripts v JOIN records r ON r.seq=v.record_seq"
-    " AND r.source_id=v.source_id AND r.ext_id=v.ext_id AND r.t_event=v.t_event"
-    " WHERE r.kind='voice.memo' AND r.erased_by IS NULL AND NOT r.gone"
+    f" v.audio_sha256, v.segments, v.names FROM voice_transcripts v JOIN records r ON r.seq=v.record_seq AND {voice.MATCH}"
+    " WHERE r.erased_by IS NULL AND NOT r.gone"
     " AND v.transcribed_at IS NOT NULL AND v.error IS NULL AND v.text <> ''"
     " AND EXISTS (SELECT 1 FROM record_blobs b WHERE b.record_seq=r.seq AND b.role='original' AND b.sha256=v.audio_sha256)"
     " AND NOT EXISTS (SELECT 1 FROM records n WHERE n.source_id=r.source_id AND n.kind=r.kind AND n.ext_id=r.ext_id"

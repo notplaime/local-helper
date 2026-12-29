@@ -201,7 +201,7 @@ class _Answer(list):
 
 
 def _applied(schema_version: int) -> tuple[int, ...]:
-    """What a real database records: the scripts that exist (there is no 012, 015 or 027), plus 036 when it is ahead of this checkout."""
+    """What a real database records: the scripts that exist (there is no 012, 015 or 027), plus this version when it is ahead of this checkout."""
     return tuple(sorted({v for v in backup._sql_scripts(SQL_DIR) if v <= schema_version} | {schema_version}))
 
 
@@ -386,36 +386,21 @@ def _build_normalized_035_and_036_docs(raw_doc_text: str, out_dir: Path) -> tupl
     return doc_035, doc_036
 
 
-def _build_normalized_035_and_036_sql(base_sql_dir: Path, out_dir: Path) -> tuple[Path, Path]:
-    """Derive isolated 035 (53 tables) and 036 (55 tables) SQL dirs from either pre- or post-#107 checkouts."""
-    sql_035 = out_dir / "sql_035"
-    sql_036 = out_dir / "sql_036"
-    sql_035.mkdir(parents=True, exist_ok=True)
-    sql_036.mkdir(parents=True, exist_ok=True)
-
-    has_036 = False
-    for sql_file in sorted(base_sql_dir.glob("[0-9][0-9][0-9]_*.sql")):
-        ver = int(sql_file.name[:3])
-        if ver <= 35:
-            shutil.copy2(sql_file, sql_035 / sql_file.name)
-        if ver <= 36:
-            shutil.copy2(sql_file, sql_036 / sql_file.name)
-            if ver == 36:
-                has_036 = True
-    if not has_036:
-        (sql_036 / "036_authorizations.sql").write_text(
-            "CREATE TABLE permissions (seq bigint PRIMARY KEY);\n"
-            "CREATE TABLE destinations (seq bigint PRIMARY KEY);\n"
-            "CREATE VIEW public_visible_records AS SELECT 1;\n",
-            encoding="utf-8",
-        )
-    return sql_035, sql_036
+def _build_normalized_sql(base_sql_dir: Path, out_dir: Path) -> list[Path]:
+    """One SQL dir for each supported version: 035 (53 tables), 036 and 037 (55 tables)."""
+    dirs = [out_dir / f"sql_{version:03}" for version in (35, 36, 37)]
+    for version, sql_dir in zip((35, 36, 37), dirs):
+        sql_dir.mkdir(parents=True)
+        for number, script in backup._sql_scripts(base_sql_dir).items():
+            if number <= version:
+                shutil.copy2(script, sql_dir / script.name)
+    return dirs
 
 
 def _make_base_tables(contract: backup.InventoryContract, schema_version: int) -> tuple[tuple[str, str], ...]:
     a_no_036 = contract.class_a_tables - backup.AUTH_TABLES_036
     tables = set(a_no_036 | contract.class_b_tables | contract.class_d_tables)
-    if schema_version == 36:
+    if schema_version >= 36:
         tables |= backup.AUTH_TABLES_036
     return tuple(sorted(("public", t) for t in tables))
 
@@ -439,7 +424,9 @@ class ProtectedBackupTests(unittest.TestCase):
             d.mkdir(parents=True, exist_ok=True)
 
         self.doc_035, self.doc_036 = _build_normalized_035_and_036_docs(DOC_PATH.read_text("utf-8"), self.norm_dir)
-        self.sql_035, self.sql_036 = _build_normalized_035_and_036_sql(SQL_DIR, self.norm_dir)
+        self.sql_035, self.sql_036, self.sql_037 = _build_normalized_sql(SQL_DIR, self.norm_dir)
+        # 037 has the tables of 036, so the same inventory covers both.
+        self.layouts = ((35, self.doc_035, self.sql_035), (36, self.doc_036, self.sql_036), (37, self.doc_036, self.sql_037))
         self.contract_035 = backup.load_inventory_contract(self.doc_035)
         self.contract_036 = backup.load_inventory_contract(self.doc_036)
         self.protection = backup.ProtectionConfig(
@@ -525,9 +512,9 @@ class ProtectedBackupTests(unittest.TestCase):
             errand_dir=self.root / "errand",
         )
 
-        views, guards = _catalog_036() if schema_version == 36 else ((), ())
+        views, guards = _catalog_036() if schema_version >= 36 else ((), ())
 
-        contract = self.contract_036 if schema_version == 36 else self.contract_035
+        contract = self.contract_036 if schema_version >= 36 else self.contract_035
         base_tables = _make_base_tables(contract, schema_version) + extra_tables
         dump_bytes = f"PGDMP-SYNTHETIC-V{schema_version}:{CANARY_TEXT}".encode("utf-8")
 
@@ -555,10 +542,10 @@ class ProtectedBackupTests(unittest.TestCase):
                 tokens_count=3,
                 revoked_tokens_count=1,
                 tool_access_count=1,
-                permissions_max_seq=17 if schema_version == 36 else None,
-                permissions_count=5 if schema_version == 36 else None,
-                destinations_max_seq=9 if schema_version == 36 else None,
-                destinations_count=2 if schema_version == 36 else None,
+                permissions_max_seq=17 if schema_version >= 36 else None,
+                permissions_count=5 if schema_version >= 36 else None,
+                destinations_max_seq=9 if schema_version >= 36 else None,
+                destinations_count=2 if schema_version >= 36 else None,
             ),
             blobs=(
                 backup.BlobRecord(b1_sha, len(blob1_data)),
@@ -632,8 +619,8 @@ class ProtectedBackupTests(unittest.TestCase):
         )
         self.assertTrue(set(PATHS) <= classified_paths)
 
-        # Unconditionally exercise BOTH schema 035 AND schema 036 against unmodified live DOC_PATH + SQL_DIR!
-        for live_ver, exp_inc in ((35, 29), (36, 31)):
+        # Exercise every supported schema against unmodified live DOC_PATH + SQL_DIR: a backup before `migrate` meets newer scripts.
+        for live_ver, exp_inc in ((35, 29), (36, 31), (37, 31)):
             live_src, live_snap, live_dump = self._build_synthetic_fixture(schema_version=live_ver)
             live_prov = _SyntheticSnapshotProvider(live_snap, live_dump)
             bid = f"bk-live-checkout-{live_ver}"
@@ -780,7 +767,7 @@ class ProtectedBackupTests(unittest.TestCase):
             "UNKNOWN_INVENTORY_VIEW",
         )
 
-        for bad_ver in (34, 37):
+        for bad_ver in (34, 38):
             snap_bad = replace(self.snapshot, schema_version=bad_ver, applied_migrations=tuple(range(1, bad_ver + 1)))
             self.assertEqual(
                 self._run_backup(backup_id=f"bk-ver-{bad_ver}", snapshot_provider=_SyntheticSnapshotProvider(snap_bad, dump_b)).error_code,
@@ -814,9 +801,9 @@ class ProtectedBackupTests(unittest.TestCase):
         return seen
 
     def test_a_version_means_the_same_to_creation_and_to_verification(self) -> None:
-        self.assertEqual(backup.SUPPORTED_SCHEMA_VERSIONS, {35, 36})
+        self.assertEqual(backup.SUPPORTED_SCHEMA_VERSIONS, {35, 36, 37})
         decided = {"permissions_max_seq", "permissions_count", "destinations_max_seq", "destinations_count"}
-        for version, other, doc_path, sql_dir in ((35, 36, self.doc_035, self.sql_035), (36, 35, self.doc_036, self.sql_036)):
+        for version, doc_path, sql_dir in self.layouts:
             self._restore_media({})
             src, snap, dump = self._build_synthetic_fixture(schema_version=version)
 
@@ -828,11 +815,11 @@ class ProtectedBackupTests(unittest.TestCase):
             raw = (self.dest_dir / "verified/bk-a/manifest.json").read_text("utf-8")
             point = json.loads(raw)["consistent_point"]
             self.assertEqual((point["schema_version"], point["destination_revalidation_required"], decided & point["auth_baseline"].keys()),
-                             (version, version == 36, decided if version == 36 else set()))
+                             (version, version >= 36, decided if version >= 36 else set()))
             self.assertTrue(self._reseal_version(raw, version).ok)
 
             # A version without rules is unknown to both, whichever known layout it comes with.
-            for unknown in (34, 37, 99):
+            for unknown in (34, 38, 99):
                 with self.subTest(version, unknown=unknown):
                     rep = _create(replace(snap, schema_version=unknown, applied_migrations=(*(v for v in snap.applied_migrations if v < unknown), unknown)), f"bk-{unknown}")
                     self.assertEqual((rep.error_code, rep.known_good_backup_id), ("UNSUPPORTED_SCHEMA_VERSION", "bk-a"))
@@ -843,17 +830,18 @@ class ProtectedBackupTests(unittest.TestCase):
                     self.assertFalse(seen.ok)
                     self.assertNotIn(CANARY_TEXT, json.dumps(seen.to_dict()))
 
-            # One supported layout under the other one's number.
-            with self.subTest(version, claims=other):
-                rep = _create(replace(snap, schema_version=other, applied_migrations=_applied(other)), "bk-other")
-                self.assertEqual(rep.error_code, "MISSING_INVENTORY_TABLE" if other == 36 else "UNKNOWN_INVENTORY_TABLE")
-                self.assertFalse(self._reseal_version(raw, other).ok)
-                self.assertFalse(self._reseal_version(raw, other, destination_revalidation_required=other == 36).ok)
+            # One supported layout under the number of another one.
+            for other in (36, 37) if version == 35 else (35,):
+                with self.subTest(version, claims=other):
+                    rep = _create(replace(snap, schema_version=other, applied_migrations=_applied(other)), f"bk-other-{other}")
+                    self.assertEqual(rep.error_code, "MISSING_INVENTORY_TABLE" if other >= 36 else "UNKNOWN_INVENTORY_TABLE")
+                    self.assertFalse(self._reseal_version(raw, other).ok)
+                    self.assertFalse(self._reseal_version(raw, other, destination_revalidation_required=other >= 36).ok)
 
             # Each fact that belongs to the version counts by itself.
-            changes: list[tuple[str, dict]] = [("L1_MISSING_REVALIDATION_FLAG", {"destination_revalidation_required": version != 36})]
+            changes: list[tuple[str, dict]] = [("L1_MISSING_REVALIDATION_FLAG", {"destination_revalidation_required": version < 36})]
             for key in sorted(decided):
-                baseline = {k: v for k, v in point["auth_baseline"].items() if k != key} if version == 36 else {**point["auth_baseline"], key: 0}
+                baseline = {k: v for k, v in point["auth_baseline"].items() if k != key} if version >= 36 else {**point["auth_baseline"], key: 0}
                 changes.append(("MANIFEST_INVALID", {"auth_baseline": baseline}))
             for code, change in changes:
                 with self.subTest(version, change=change):
@@ -901,29 +889,34 @@ class ProtectedBackupTests(unittest.TestCase):
             ("view without its limit", views, _without(records, "view public_visible.records: public.records"), altered),
         ]
 
-    def _verified_036(self):
-        src, snap, dump = self._build_synthetic_fixture(schema_version=36)
+    def _verified(self, version: int):
+        """A verified backup of this version at an empty destination, and how to make the next one."""
+        _, doc_path, sql_dir = self.layouts[version - 35]
+        self._restore_media({})
+        src, snap, dump = self._build_synthetic_fixture(schema_version=version)
 
         def _run(changed: backup.DatabaseSnapshot, **more) -> backup.BackupReport:
-            return self._run_backup(**{"sources": src, "inventory_doc": self.doc_036, "sql_dir": self.sql_036,
+            return self._run_backup(**{"sources": src, "inventory_doc": doc_path, "sql_dir": sql_dir,
                                        "snapshot_provider": _SyntheticSnapshotProvider(changed, dump), **more})
         self.assertEqual(_run(snap, backup_id="bk-a").state, "verified")
         return snap, _run
 
-    def test_036_must_have_exactly_the_views_functions_and_triggers_of_its_migration(self) -> None:
+    def test_036_and_037_must_have_exactly_the_views_functions_and_triggers_of_036(self) -> None:
         views, guards = _catalog_036()
         self.assertEqual((len(views), len(guards)), (19, 19 + 3 + 2))
-        self.assertEqual(backup._authorization_ddl(36), ([f"{s}.{v}" for s, v in views], list(guards)))
+        for version in (36, 37):
+            self.assertEqual(backup._authorization_ddl(version), ([f"{s}.{v}" for s, v in views], list(guards)))
         self.assertEqual(backup._authorization_ddl(35), ([], []))
         self.assertLessEqual({v for _, v in views}, set(authorization.SCOPED))       # the names that scoped reads look for
 
-        snap, run = self._verified_036()
-        kept = _tree(self.dest_dir)
-        for n, (label, seen_views, seen_guards, code) in enumerate(self._altered_036()):
-            with self.subTest(label):
-                rep = run(replace(snap, views=seen_views, guards=seen_guards), backup_id=f"bk-{n}")
-                self.assertEqual((rep.state, rep.error_code, rep.known_good_backup_id, rep.known_good_preserved), ("failed", code, "bk-a", True))
-                self.assertTrue({k: v for k, v in _tree(self.dest_dir).items() if not k.startswith("failed/")} == kept, "the previous backup changed")
+        for version in (36, 37):
+            snap, run = self._verified(version)
+            kept = _tree(self.dest_dir)
+            for n, (label, seen_views, seen_guards, code) in enumerate(self._altered_036()):
+                with self.subTest(label, version=version):
+                    rep = run(replace(snap, views=seen_views, guards=seen_guards), backup_id=f"bk-{n}")
+                    self.assertEqual((rep.state, rep.error_code, rep.known_good_backup_id, rep.known_good_preserved), ("failed", code, "bk-a", True))
+                    self.assertTrue({k: v for k, v in _tree(self.dest_dir).items() if not k.startswith("failed/")} == kept, "the previous backup changed")
 
         # 035 has none of these objects. One that is there anyway is not explained by its migrations.
         early = replace(self.snapshot, guards=guards[:1])
@@ -931,16 +924,60 @@ class ProtectedBackupTests(unittest.TestCase):
                          "AUTHORIZATION_GUARD_MISMATCH")
 
     def test_a_manifest_must_list_exactly_what_enforces_the_decisions(self) -> None:
-        self._verified_036()
-        raw = (self.dest_dir / "verified/bk-a/manifest.json").read_text("utf-8")
-        for label, views, guards, _ in self._altered_036():
-            with self.subTest(label):        # every recorded hash is in order, only the statement is wrong
-                doc = json.loads(raw)
-                doc["inventory"].update(ddl_views_noted=[f"{s}.{v}" for s, v in views], ddl_guards=list(guards))
-                self._reseal(doc)
-                self.assertEqual([i.code for i in self._verify().issues], ["L1_AUTHORIZATION_DDL_MISMATCH"])
-        self._reseal(json.loads(raw))
-        self.assertTrue(self._verify().ok, self._verify().issues)
+        for version in (36, 37):
+            self._verified(version)
+            raw = (self.dest_dir / "verified/bk-a/manifest.json").read_text("utf-8")
+            for label, views, guards, _ in self._altered_036():
+                with self.subTest(label, version=version):        # every recorded hash is in order, only the statement is wrong
+                    doc = json.loads(raw)
+                    doc["inventory"].update(ddl_views_noted=[f"{s}.{v}" for s, v in views], ddl_guards=list(guards))
+                    self._reseal(doc)
+                    self.assertEqual([i.code for i in self._verify().issues], ["L1_AUTHORIZATION_DDL_MISMATCH"])
+            self._reseal(json.loads(raw))
+            self.assertTrue(self._verify().ok, self._verify().issues)
+
+    def test_037_is_backed_up_by_the_rules_of_036_and_038_by_none(self) -> None:
+        """037 may share the rules of 036 only while it adds nothing but a column to Class B tables. No later number is taken for it."""
+        script, column = re.sub(r"--[^\n]*", "", (SQL_DIR / "037_inputs.sql").read_text("utf-8")), r"ALTER TABLE (\w+)\s+ADD COLUMN inputs jsonb;"
+        changed = set(re.findall(column, script))
+        self.assertEqual((re.sub(column, "", script).strip(), changed), ("", {"screen_descriptions", "screen_summaries"}))
+        self.assertLessEqual(changed, self.contract_036.class_b_tables)
+
+        _, run_036 = self._verified(36)
+        src, snap, dump = self._build_synthetic_fixture(schema_version=37)
+
+        def _run(backup_id: str, seen: backup.DatabaseSnapshot = snap, sql_dir: Path = self.sql_037, **more) -> backup.BackupReport:
+            return run_036(seen, backup_id=backup_id, sources=src, sql_dir=sql_dir, snapshot_provider=_SyntheticSnapshotProvider(seen, dump), **more)
+
+        def _read(rel: str) -> dict:
+            return json.loads((self.dest_dir / rel).read_text("utf-8"))
+
+        before = _read("verified/bk-a/manifest.json")
+        for scope, included in (("authoritative", 31), ("full", 31 + 19)):
+            with self.subTest(scope):
+                rep = _run(f"bk-{scope}", db_scope=scope)
+                self.assertEqual((rep.state, rep.schema_version), ("verified", 37), rep.error_summary)
+                manifest, head = _read(f"verified/bk-{scope}/manifest.json"), _read("current.json")
+                self.assertEqual([d["schema_version"] for d in (manifest["consistent_point"], _read(f"verified/bk-{scope}/state.json"), head)], [37] * 3)
+                self.assertEqual((head["backup_id"], len(manifest["inventory"]["tables_included"])), (f"bk-{scope}", included))
+                self.assertEqual(changed & {*manifest["inventory"]["tables_included"]}, changed if scope == "full" else set())       # `inputs` goes where its table goes
+                for part, key in (("inventory", "ddl_views_noted"), ("inventory", "ddl_guards"), ("consistent_point", "auth_baseline"),
+                                  ("consistent_point", "destination_revalidation_required")):
+                    self.assertEqual(manifest[part][key], before[part][key])
+                for backup_id in (None, "bk-a", f"bk-{scope}"):        # the copy from before the upgrade still reads
+                    self.assertTrue(self._verify(backup_id).ok, backup_id)
+
+        kept = _tree(self.dest_dir)
+        newer = self.root / "sql_038"
+        shutil.copytree(self.sql_037, newer)
+        (newer / "038_synthetic.sql").write_text("ALTER TABLE screen_summaries ADD COLUMN more jsonb;\n", encoding="utf-8")
+        later = replace(snap, schema_version=38, applied_migrations=(*snap.applied_migrations, 38))
+        for n, (label, seen, sql_dir) in enumerate((("the database", later, self.sql_037), ("the scripts", snap, newer), ("both", later, newer))):
+            with self.subTest(newer=label):
+                rep = _run(f"bk-{n}", seen, sql_dir)
+                self.assertEqual((rep.state, rep.error_code, rep.known_good_backup_id, rep.known_good_preserved),
+                                 ("failed", "UNSUPPORTED_SCHEMA_VERSION", "bk-full", True))
+                self.assertEqual({k: v for k, v in _tree(self.dest_dir).items() if not k.startswith("failed/")}, kept)
 
     # ───────────── Single Verified Encrypted-Volume Protection Path ─────────────
 
@@ -1430,10 +1467,7 @@ class ProtectedBackupTests(unittest.TestCase):
         self.assertEqual(v_zero.error_code, "EMPTY_DB_DUMP")
 
     def test_pg_dump_plan_uses_full_schema_exclude_table_data_and_declares_blank_target_contract(self) -> None:
-        for ver, doc, sql_d, expected_a in (
-            (35, self.doc_035, self.sql_035, 29),
-            (36, self.doc_036, self.sql_036, 31),
-        ):
+        for (ver, doc, sql_d), expected_a in zip(self.layouts, (29, 31, 31)):
             _, snap, _ = self._build_synthetic_fixture(schema_version=ver)
             contract = backup.load_inventory_contract(doc)
             for scope, exp_inc, exp_exc in (
@@ -1462,7 +1496,7 @@ class ProtectedBackupTests(unittest.TestCase):
                 self.assertNotIn("--exclude-table-data=public.synonyms", excluded_flags)
                 self.assertNotIn("--exclude-table-data=public.records", excluded_flags)
                 self.assertNotIn("--exclude-table-data=public.schema_migrations", excluded_flags)
-                if ver == 36:
+                if ver >= 36:
                     self.assertNotIn("--exclude-table-data=public.permissions", excluded_flags)
                     self.assertNotIn("--exclude-table-data=public.destinations", excluded_flags)
 
@@ -2333,7 +2367,7 @@ class ProtectedBackupTests(unittest.TestCase):
 
     def test_rewording_the_inventory_changes_neither_creation_nor_verification(self) -> None:
         """`28 行种子` says the same as `28 条种子`, and once stopped every backup."""
-        for version, doc_path, sql_dir in ((35, self.doc_035, self.sql_035), (36, self.doc_036, self.sql_036)):
+        for version, doc_path, sql_dir in self.layouts:
             self._restore_media({})
             src, snap, dump = self._build_synthetic_fixture(schema_version=version)
 
@@ -2358,7 +2392,7 @@ class ProtectedBackupTests(unittest.TestCase):
 
     def test_a_backup_needs_every_seed_itself_and_not_just_as_many_rows(self) -> None:
         other = ("合成", "synthetic")
-        for version, doc_path, sql_dir in ((35, self.doc_035, self.sql_035), (36, self.doc_036, self.sql_036)):
+        for version, doc_path, sql_dir in self.layouts:
             self._restore_media({})
             src, snap, dump = self._build_synthetic_fixture(schema_version=version)
 

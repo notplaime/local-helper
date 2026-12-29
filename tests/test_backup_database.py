@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import replace
@@ -83,7 +84,8 @@ def desk(tmp_path):
 
 def test_a_migrated_database_has_exactly_the_listed_objects(desk):
     snap = captured()
-    views, guards = backup._authorization_ddl(36)
+    assert snap.schema_version == 37
+    views, guards = backup._authorization_ddl(37)
     assert [f"{s}.{v}" for s, v in snap.views] == views == [f"public_visible.{v}" for v in sorted(authorization.SCOPED)]
     assert list(snap.guards) == guards
     assert desk.run("bk-a", snap).state == "verified" and desk.current() == (True, "bk-a")
@@ -251,10 +253,12 @@ def test_a_rewritten_batch_is_matched_version_by_version(env, monkeypatch, suffi
 
 
 @pytest.mark.skipif(not (shutil.which("pg_dump") and shutil.which("pg_restore")), reason="PostgreSQL's client programs are not on PATH")
-def test_the_dump_itself_holds_what_the_manifest_lists(desk):
+@pytest.mark.parametrize("scope", ["authoritative", "full"])
+def test_the_dump_itself_holds_what_the_manifest_lists(desk, scope):
     """The whole path with the real pg_dump. The dump is read back as SQL text, so no second database is needed."""
-    rep = backup.create_backup(backup_id="bk-real", snapshot_provider=backup.PostgresSnapshotProvider(DSN), **desk.common)
-    assert (rep.state, rep.schema_version) == ("verified", 36), rep.error_summary
+    rep = backup.create_backup(backup_id="bk-real", snapshot_provider=backup.PostgresSnapshotProvider(DSN), db_scope=scope, **desk.common)
+    assert (rep.state, rep.schema_version) == ("verified", 37), rep.error_summary
+    assert desk.current() == (True, "bk-real")
     run = desk.dest / "verified/bk-real"
     script = subprocess.run(["pg_restore", "--file=-", str(run / backup.DB_RELPATH)], capture_output=True, text=True, check=True).stdout
     inventory = json.loads((run / "manifest.json").read_text())["inventory"]
@@ -265,4 +269,10 @@ def test_the_dump_itself_holds_what_the_manifest_lists(desk):
         assert f"CREATE FUNCTION public.{name}" in script
     for table in ("permissions", "destinations"):
         assert f"CREATE TRIGGER {table}_append_only BEFORE" in script and f"DISABLE TRIGGER {table}_append_only" not in script
-    assert "COPY public.synonyms " in script and "COPY public.search_docs " not in script
+    assert "COPY public.synonyms " in script and ("COPY public.search_docs " in script) is (scope == "full")
+    # The column of 037 comes back with its table, its content only with the table's data, and no scoped view shows it.
+    for table in ("screen_descriptions", "screen_summaries"):
+        assert re.search(rf"CREATE TABLE public\.{table} \([^;]*\binputs jsonb\b", script)
+        assert bool(re.search(rf"COPY public\.{table} \([^)]*\binputs\b", script)) is (scope == "full")
+    shown = re.findall(r"CREATE VIEW public_visible\.\w+ AS[^;]*;", script)
+    assert len(shown) == 19 and not [v for v in shown if re.search(r"\binputs\b", v)]

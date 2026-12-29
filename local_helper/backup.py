@@ -171,10 +171,12 @@ class _SchemaAdditions:
     functions: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
 
+_WITH_DECISIONS = _SchemaAdditions(AUTH_TABLES_036, _SCOPED_VIEWS_036, _GUARD_FUNCTIONS_036)
 # The one place that says which versions are supported and how they differ. Creating and verifying both read it through _required_inventory.
 _SCHEMA_ADDITIONS: Mapping[int, _SchemaAdditions] = {
     35: _SchemaAdditions(),
-    36: _SchemaAdditions(AUTH_TABLES_036, _SCOPED_VIEWS_036, _GUARD_FUNCTIONS_036),
+    36: _WITH_DECISIONS,
+    37: _WITH_DECISIONS,       # only a nullable column, `inputs`, in two Class B tables: no table, view, function or trigger more
 }
 SUPPORTED_SCHEMA_VERSIONS = frozenset(_SCHEMA_ADDITIONS)
 SYSTEM_SCHEMAS = frozenset({"pg_catalog", "information_schema", "pg_toast"})

@@ -51,6 +51,8 @@ RENAMED = ("search", "screen_summaries")   # 一条的名字变了：重算这 1
 # 当前版本、没删的记录（彻底删除过的版本、来源声明删了的都不算）
 _CURRENT = ("r.erased_by IS NULL AND NOT r.gone AND NOT EXISTS (SELECT 1 FROM records n WHERE n.source_id = r.source_id"
             " AND n.kind = r.kind AND n.ext_id = r.ext_id AND n.erased_by IS NULL AND (n.t_captured, n.seq) > (r.t_captured, r.seq))")
+# 一行转写（v）和它写着的那条记录（r，编号是 record_seq）说的是不是同一条备忘。拿它的字去写别的（summary.py、secretary/memos.py）都照这一条：对不上的，说不出字是哪一条的
+MATCH = f"r.kind = '{MEMO}' AND r.source_id = v.source_id AND r.ext_id = v.ext_id AND r.t_event = v.t_event"
 _JOB = ("SELECT v.record_seq, v.source_id, v.ext_id, v.t_event, v.audio_sha256, r.payload->>'duration_s' AS duration_s"
         " FROM voice_transcripts v JOIN records r ON r.seq = v.record_seq")
 _WAITING = _JOB + (" WHERE v.transcribed_at IS NULL AND r.erased_by IS NULL AND NOT v.record_seq = ANY(%s) AND v.source_id = ANY(%s)"

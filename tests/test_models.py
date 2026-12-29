@@ -513,14 +513,20 @@ def test_a_description_asked_again_after_a_switch_fits_the_new_model(env, switch
 
 def test_a_summary_asked_again_after_a_switch_fits_the_new_model(monkeypatch, switched_midway, basalt):
     """总结也是。"""
-    seg = lambda m: {"t_start": Clock(f"2026-12-08T13:{m:02d}:00").t, "t_end": Clock(f"2026-12-08T13:{m:02d}:30").t, "app": "编的 App", "window_name": "窗口",      # noqa: E731
-                     "what": f"第 {m} 件" + "长" * 900, "details": [], "frame_seqs": [1]}
+    def seg(m: int) -> dict:
+        """照 summary._SEGMENTS 给的几列：一段一帧，ext_id 是这一帧的。"""
+        t = Clock(f"2026-12-08T13:{m:02d}:00").t
+        return {"source_id": "mac:screen", "ext_id": f"monitor_3-{t.timestamp() * 1000:.0f}", "t_start": t, "t_end": t + timedelta(seconds=30),
+                "app": "编的 App", "window_name": "窗口", "frame_seqs": [m + 1], "tz_offset_min": 0,
+                "described": True, "what": f"第 {m} 件" + "长" * 900, "details": [], "described_at": Clock("2026-12-08T13:30:00").t}
     hour = summary.Hour("mac:screen", Clock("2026-12-08T13:00:00").t, timezone.utc, [seg(m) for m in range(20)])
     monkeypatch.setattr(summary, "store", lambda conn, row: kept.append(row) or False)
     kept = []
     switched_midway._summarize(hour)
     (row,) = kept
     assert (row["error"], row["model"]) == (None, MISTRAL) and "段更短的没列" in str(basalt.asked[-1])
+    assert row["inputs"]["left_out"] == [m + 1 for m in range(20) if f"第 {m} 件" not in str(basalt.asked[-1])]      # 记的是再问的那一份没列哪几段
+    assert row["inputs"]["gaps"] == [summary.DESCRIBED]                               # 库里没有这几段的描述：说不全，不当成全的
 
 
 def test_another_or_no_model_loaded_is_put_right(env, tmp_path):
@@ -654,19 +660,19 @@ def test_a_long_hour_leaves_out_the_shortest():
     start = Clock("2026-12-08T13:00:00").t
     h = summary.Hour("编的", start, timezone.utc, [seg(m, 10 + m) for m in range(40)])
     whole = h.prompt()
-    assert summary.fitted(h, whole, None, room(100_000)) == whole
-    got = summary.fitted(h, whole, None, room(5000))
+    assert summary.fitted(h, whole, None, room(100_000)) == (whole, None)
+    got, most = summary.fitted(h, whole, None, room(5000))
     assert 4500 < len(got) <= 5000 and "第 39 件" in got and "第 0 件" not in got
     listed = sum(f"第 {m} 件" in got for m in range(40))
-    assert f"（放不下，还有 {40 - listed} 段更短的没列）" in got
+    assert f"（放不下，还有 {40 - listed} 段更短的没列）" in got and most == listed
 
 
 def test_a_long_screen_keeps_the_top_of_every_frame():
     frames = [["甲" * 30], ["乙" * 3000], [], ["丙" * 1000, "丁" * 1000]]
-    assert describe.fitted(frames, lambda t: True) == "\n".join(["甲" * 30, "乙" * 3000, "丙" * 1000, "丁" * 1000])
-    got = describe.fitted(frames, lambda t: len(t) <= 1500)
+    assert describe.fitted(frames, lambda t: True) == ("\n".join(["甲" * 30, "乙" * 3000, "丙" * 1000, "丁" * 1000]), None)
+    got, cap = describe.fitted(frames, lambda t: len(t) <= 1500)
     a, b, c, told = got.split("\n")
-    assert a == "甲" * 30 and len(b) == len(c) > 500 and told.startswith(f"（放不下：每一屏只留开头 {len(b)} 字，一共少了 {3000 + 2001 - 2 * len(b)} 字")
+    assert a == "甲" * 30 and len(b) == len(c) == cap > 500 and told.startswith(f"（放不下：每一屏只留开头 {len(b)} 字，一共少了 {3000 + 2001 - 2 * len(b)} 字")
 
 
 def test_nothing_names_a_model():

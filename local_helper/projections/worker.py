@@ -186,7 +186,7 @@ class Worker:
         """描述一段，存下来（没做成也存，带着原因）。返回做成了没有。"""
         row = {**seg, "model": self.vision.model, "prompt": describe.PROMPT_VERSION, "width": describe.WIDTH,
                "image_seqs": [], "what": None, "details": None, "entities": None, "category": None, "error": None,
-               "usage": None, "took_ms": 0}
+               "usage": None, "took_ms": 0, "inputs": None}
         key = (seg["source_id"], seg["ext_id"])
 
         def prepare():
@@ -208,13 +208,13 @@ class Worker:
             self.later.discard(key)
             raise
         self.later.discard(key)
-        row["image_seqs"] = job.image_seqs
+        row.update(image_seqs=job.image_seqs, inputs=Jsonb(job.inputs))
 
         def once() -> tuple[dict, dict, float]:
             nonlocal assistant, job
             if (now := self.vision.model) != row["model"]:               # 断了再问的时候换了型号：照它的上下文重新放
                 assistant, job = prepare()
-                row.update(model=now, image_seqs=job.image_seqs)
+                row.update(model=now, image_seqs=job.image_seqs, inputs=Jsonb(job.inputs))
             self._require([seg["source_id"]])
             return self._read(assistant, "describe", {"text": job.content[-1]["text"], "media": tuple(job.content[:-1])}, describe.SCHEMA)
 
@@ -254,13 +254,13 @@ class Worker:
             budget = assistant.policy.budget("summarize", schema) if isinstance(assistant.policy, Profile) else None
             return assistant, summary.fitted(period, text, row["apps"], self.vision, budget)
 
-        assistant, prompt = prepare()
+        assistant, (prompt, most) = prepare()
 
         def once() -> tuple[dict, dict, float]:
-            nonlocal assistant, prompt
+            nonlocal assistant, prompt, most
             if (now := self.vision.model) != row["model"]:               # 断了再问的时候换了型号：照它的上下文重新放
                 row["model"] = now
-                assistant, prompt = prepare()
+                assistant, (prompt, most) = prepare()
             self._require(sources)
             return self._read(assistant, "summarize", {"text": prompt}, schema)
 
@@ -271,6 +271,8 @@ class Worker:
             row["error"] = error_text(str(e))
         else:
             row.update(ans, model=usage.get("model") or row["model"], usage=usage, took_ms=round(took * 1000))
+            if most is not None:
+                row["inputs"]["left_out"] = period.left_out(most)
             log.info("总结 %s（提示 %s token）：%.1f 秒", period.label, usage.get("prompt_tokens"), took)
         with self.pool.connection() as conn:
             with conn.transaction():

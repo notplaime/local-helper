@@ -66,6 +66,7 @@ EMPTY = timedelta(minutes=5)       # 没有记录满这么久，资料里单独�
 MEMO_CHARS = 12000                 # 一条备忘最多给模型这么多字（说一小时话约一万字）；更长的给开头、结尾各一半，中间写省略了几字
 MAX_TOKENS = 2048
 INDEXERS = ("search", "vectors")   # 写好、删掉一条总结后，要重算的投影器
+DESCRIBED, SUMMED = describe.DESCRIBED, describe.SUMMED
 
 HOUR_PROMPT = """你在给一个人的电脑使用记录写每小时的小结。
 这一小时：{label}
@@ -156,6 +157,7 @@ HOUR_MEMO_PROMPT = """你在给一个人写每小时的小结。资料有两种�
 {{"summary": "2–4 句",
  "blocks": [{{"start": "HH:MM", "end": "HH:MM", "title": "动词开头，15 字以内"}}],
  "entities": ["专有名词"]}}"""
+MEMO_VERSION = hashlib.sha256(f"{HOUR_MEMO_PROMPT}|{MEMO_CHARS}".encode()).hexdigest()[:8]      # 不进指纹，只记在有备忘的那一行的 inputs 里：看得出是哪一份写的
 
 
 # ───────────── 本地时间 ─────────────
@@ -197,15 +199,21 @@ def _basis(text: str) -> str:
 
 # ───────────── 小时 ─────────────
 
+# 总结表里的一行，每一列都点名。按授权过滤的视图（public_visible，sql/036）比表少一列 inputs（sql/037）：写成 SELECT *，同一个连接里
+# 先读表、后读视图，PostgreSQL 报 cached plan must not change result type。inputs 只有要写总结时才读（_given）
+_COLS = ("source_id", "level", "t_start", "t_end", "day", "tz_offset_min", "seq", "basis", "summary", "blocks",
+         "entities", "done", "open", "timeline", "apps", "error", "model", "prompt", "usage", "took_ms")
+_ROW = ", ".join((*_COLS, "summarized_at"))
+
 # 片段和它的描述；第一帧的 tz_offset_min 定这一段在本地是几点
 _SEGMENTS = (
     "SELECT s.source_id, s.ext_id, s.t_start, s.t_end, s.app, s.window_name, s.frame_seqs, r.tz_offset_min,"
-    " d.ext_id IS NOT NULL AS described, d.what, d.details"
+    " d.ext_id IS NOT NULL AS described, d.what, d.details, d.described_at"
     " FROM screen_segments s JOIN records r ON r.seq = s.frame_seqs[1]"
     " LEFT JOIN screen_descriptions d ON " + describe.MATCH)
-# 转好了的口述备忘：那条记录是当前版本、没删、手机上没删（gone），转出了字（没说话的、没转成的、还在等的不算）
+# 转好了的口述备忘：那条记录是当前版本、没删、手机上没删（gone），转出了字（没说话的、没转成的、还在等的不算）。matches 不成立的，字不给模型（_hours）
 _MEMOS = (
-    "SELECT v.record_seq, v.source_id, v.t_event, v.t_event AS t_start, v.audio_s, v.text, v.names, r.tz_offset_min"
+    f"SELECT v.record_seq, v.source_id, v.t_event, v.t_event AS t_start, v.audio_sha256, v.audio_s, v.text, v.names, r.tz_offset_min, {voice.MATCH} AS matches"
     " FROM voice_transcripts v JOIN records r ON r.seq = v.record_seq"
     " WHERE v.text <> '' AND r.erased_by IS NULL AND NOT r.gone AND NOT EXISTS (SELECT 1 FROM records n"
     "   WHERE n.source_id = r.source_id AND n.kind = r.kind AND n.ext_id = r.ext_id AND n.erased_by IS NULL"
@@ -234,12 +242,43 @@ def _length(seconds: float) -> str:
     return f"{m} 分" + (f" {s % 60} 秒" if s % 60 else "")
 
 
+def _spans(text: str) -> list[list[int]]:
+    """_cut 留下的是第几个字到第几个字。"""
+    half = MEMO_CHARS // 2
+    return [[0, half], [len(text) - half, len(text)]]
+
+
 def _cut(text: str) -> str:
     """超过 MEMO_CHARS 字的备忘：留开头、结尾各一半，中间写省略了几字。"""
     if len(text) <= MEMO_CHARS:
         return text
     half = MEMO_CHARS // 2
     return f"{text[:half]}\n……（中间省略 {len(text) - 2 * half} 字）……\n{text[-half:]}"
+
+
+def _together(given: list[dict | None], unknown: str, *, timed: Iterable[int], read: Iterable[int] = (), files: Iterable = (), cut: dict[int, list] | None = None) -> dict:
+    """照几条写好的（描述、小时总结）再写一条，用的是总账里的哪几版：given 是写它们时用的，合在一起，有一条说不出来（None）就记下 unknown；另加这一条自己用的：
+    timed 只用了时刻、App、窗口，字没用；read 用了字（cut 里的只用了那几截）。"""
+    known = [g for g in given if g is not None]
+    whole = len(known) == len(given)
+    parts: dict[int, list | None] = {n: [] if whole else None for n in timed}        # 每一版用了哪几截，None 是整份；有说不出来的，不说哪一帧的字没用
+    for seqs, some in [(read, cut or {}), *((g["seqs"], dict(g["cut"])) for g in known)]:
+        for n in seqs:
+            was = parts.get(n, [])
+            parts[n] = None if was is None or n not in some else was + some[n]
+    return describe.inputs(parts, files=[*files, *(x for g in known for x in g["files"])], cut={n: x for n, x in parts.items() if x is not None},
+                           gaps=[*(x for g in known for x in g["gaps"]), *([] if whole else [unknown])])
+
+
+def _frames(seg: dict) -> tuple[list[int], bool]:
+    """（一段里说得出来的帧，是不是全部）。那一列读不出来的（describe.flat）只剩第一帧：这一段是照它在总账里找到的（_SEGMENTS），这一小时那一行也可能记着它（seq）。"""
+    frames = describe.flat(seg["frame_seqs"])
+    return (describe.flat(seg["frame_seqs"][:1]) or [], False) if frames is None else (frames, True)
+
+
+def _described(seg: dict) -> bool:
+    """这一段的描述写成了没有：有 what 的才是，和检索、lineage.py 认的一样。给不给模型它的字（Hour.lines）、算不算用到它（_given），都只看这里。"""
+    return seg["what"] is not None
 
 
 @dataclass
@@ -249,6 +288,7 @@ class Hour:
     tz: timezone
     segs: list[dict]      # 这一小时开始的段，按时间
     memos: list[dict] = field(default_factory=list)   # 这一小时开始录的、转好了的口述备忘，按时间
+    unmatched: bool = False                           # 另有转好了的，和它写着的那条记录对不上（voice.MATCH）：没给模型
 
     level = "hour"
 
@@ -264,17 +304,35 @@ class Hour:
     def label(self) -> str:
         return f"{self.day} {_clock(self.t_start, self.tz)}–{_clock(self.t_end, self.tz, True)}"
 
+    def _longest(self, most: int | None) -> set[int]:
+        return {id(s) for s in sorted(self.segs, key=lambda s: s["t_start"] - s["t_end"])[:most]}
+
+    def left_out(self, most: int | None) -> list[int]:
+        """只列最长的 most 段时没列的那几段，各帧的编号：给模型的只有一共几段没列。"""
+        long = self._longest(most)
+        return sorted({x for s in self.segs if id(s) not in long for x in _frames(s)[0]})
+
+    def inputs(self, given: list[dict | None]) -> dict:
+        """这一小时的资料是总账里的哪几版（describe.inputs）：各段的帧、各条备忘和它的录音、写各段描述时用的（given）。有备忘的另记 memo_prompt（describe.Stored）。
+        写坏了的，读得出来的照记，别的不给模型，记下说不全：一段的帧读不全（_frames）、一条备忘的字对不上记录（unmatched），可以是这段时间里的任何一版（SUMMED）；
+        没写成的描述里还留着细节，说不出是照什么写的（DESCRIBED）。"""
+        memos, frames = [m["record_seq"] for m in self.memos], [_frames(s) for s in self.segs]
+        out = _together(given, DESCRIBED, timed=[x for f, _ in frames for x in f], read=memos, files=[(m["record_seq"], m["audio_sha256"]) for m in self.memos],
+                        cut={m["record_seq"]: _spans(m["text"]) for m in self.memos if len(m["text"]) > MEMO_CHARS})
+        broken = {SUMMED: self.unmatched or not all(whole for _, whole in frames), DESCRIBED: any(s["details"] for s in self.segs if not _described(s))}
+        return {**out, "gaps": sorted({*out["gaps"], *(k for k, found in broken.items() if found)}), **({"memo_prompt": [MEMO_VERSION, memos]} if memos else {})}
+
     def lines(self, most: int | None = None) -> str:
         """每段一行：起止｜App｜窗口｜what｜details；没有记录满 5 分钟的空档单独一行。most：只列最长的几段，别的在末尾写一句有几段没列。"""
         out, at = [], self.t_start
-        long = {id(s) for s in sorted(self.segs, key=lambda s: s["t_start"] - s["t_end"])[:most]}
+        long = self._longest(most)
         for s in self.segs:
             if s["t_start"] - at >= EMPTY:
                 out.append(f"{_clock(at, self.tz)}–{_clock(s['t_start'], self.tz)}｜（没有记录）")
             if id(s) in long:
                 out.append("｜".join((f"{_clock(s['t_start'], self.tz)}–{_clock(s['t_end'], self.tz)}",
                                       s["app"] or "（无）", s["window_name"] or "（无）", s["what"] or "（没有描述）",
-                                      "；".join(s["details"] or []))))
+                                      "；".join(s["details"] or []) if _described(s) else "")))
             at = max(at, s["t_end"])
         if self.t_end - at >= EMPTY:
             out.append(f"{_clock(at, self.tz)}–{_clock(self.t_end, self.tz, True)}｜（没有记录）")
@@ -310,7 +368,8 @@ def _utc_hour(t: datetime) -> datetime:
 
 
 def _hours(conn: Connection | Cursor, starts: Iterable[datetime]) -> list[Hour]:
-    """从这些时刻起的各一小时，照现在的资料是什么样，按时间。没有这一小时的（没有资料是从这儿起的，或者都归了 UTC 整点的小时）不给。"""
+    """从这些时刻起的各一小时，照现在的资料是什么样，按时间。没有这一小时的（没有资料是从这儿起的，或者都归了 UTC 整点的小时）不给。
+    对不上记录的转写（voice.MATCH）不是资料：不给模型，也不会因为它有这一小时，只在 Hour.unmatched 里说有。"""
     starts = sorted(set(starts))
     # 不在 UTC 整点上的，连同它跨着的两个 UTC 整点小时一起看：里面有没有差整小时的资料
     spans = (starts, [_utc_hour(t) for t in starts], [_utc_hour(t) + (2 if t.minute else 1) * ONE_HOUR for t in starts])
@@ -318,12 +377,14 @@ def _hours(conn: Connection | Cursor, starts: Iterable[datetime]) -> list[Hour]:
                    for q in (_SEGMENTS_OF, _MEMOS_OF))
     out = []
     for at in starts:
-        near = [(r, *hour_of(r["t_start"], r["tz_offset_min"])) for r in segs.get(at, []) + memos.get(at, [])]
+        heard = [m for m in memos.get(at, []) if m["matches"]]
+        near = [(r, *hour_of(r["t_start"], r["tz_offset_min"])) for r in segs.get(at, []) + heard]
         taken = {start for _, start, _ in near if start.minute == 0} if at.minute else set()      # 有差整小时的资料的 UTC 整点小时
         first = next(((r, tz) for r, start, tz in near if start == at and _utc_hour(r["t_start"]) not in taken), None)
         if first:
-            inside = [[r for r in rows.get(at, []) if at <= r["t_start"] < at + ONE_HOUR] for rows in (segs, memos)]
-            out.append(Hour(first[0]["source_id"], at, first[1], *inside))
+            inside = [[r for r in rows if at <= r["t_start"] < at + ONE_HOUR] for rows in (segs.get(at, []), heard)]
+            unmatched = any(not m["matches"] and at <= m["t_start"] < at + ONE_HOUR for m in memos.get(at, []))
+            out.append(Hour(first[0]["source_id"], at, first[1], *inside, unmatched))
     return out
 
 
@@ -331,16 +392,16 @@ def _hours(conn: Connection | Cursor, starts: Iterable[datetime]) -> list[Hour]:
 
 # 各 App 用了几分钟：每帧算到同一块屏的下一帧，最多 60 秒（片段隔 60 秒断开）
 _APPS = (
-    "SELECT app, round(extract(epoch FROM sum(LEAST(next - t, %s))) / 60, 1)::float AS minutes FROM ("
-    " SELECT COALESCE(r.payload->>'app', '（无）') AS app, r.t_event AS t,"
+    "SELECT app, round(extract(epoch FROM sum(LEAST(next - t, %s))) / 60, 1)::float AS minutes, array_agg(seq) AS seqs FROM ("
+    " SELECT r.seq, COALESCE(r.payload->>'app', '（无）') AS app, r.t_event AS t,"
     "  lead(r.t_event) OVER (PARTITION BY r.source_id, r.payload->>'display' ORDER BY r.t_event, r.seq) AS next"
     " FROM records r WHERE r.kind = %s AND r.t_event >= %s AND r.t_event < %s AND NOT r.gone"
     " AND NOT EXISTS (SELECT 1 FROM records n WHERE n.source_id = r.source_id AND n.kind = r.kind"
     "   AND n.ext_id = r.ext_id AND n.erased_by IS NULL AND (n.t_captured, n.seq) > (r.t_captured, r.seq))) f"
     " GROUP BY app ORDER BY minutes DESC, app")
-_HOURS_OF = "SELECT * FROM screen_summaries WHERE level = 'hour' AND day = %s ORDER BY t_start"
+_HOURS_OF = f"SELECT {_ROW} FROM screen_summaries WHERE level = 'hour' AND day = %s ORDER BY t_start"
 # 有小时总结、还没有天总结的天
-_UNSUMMED = ("SELECT * FROM screen_summaries h WHERE h.level = 'hour' AND NOT EXISTS (SELECT 1 FROM screen_summaries d"
+_UNSUMMED = (f"SELECT {_ROW} FROM screen_summaries h WHERE h.level = 'hour' AND NOT EXISTS (SELECT 1 FROM screen_summaries d"
              " WHERE d.level = 'day' AND d.day = h.day) ORDER BY h.day, h.t_start")
 
 
@@ -376,8 +437,14 @@ class Day:
     def label(self) -> str:
         return str(self.day)
 
-    def apps(self, conn: Connection | Cursor) -> list[dict]:
-        return conn.execute(_APPS, (screen.GAP, screen.FRAME, self.t_start, self.t_end)).fetchall()
+    def apps(self, conn: Connection | Cursor) -> tuple[list[dict], list[int]]:
+        """（各 App 用了几分钟，从哪几帧算的）。"""
+        rows = conn.execute(_APPS, (screen.GAP, screen.FRAME, self.t_start, self.t_end)).fetchall()
+        return [{"app": r["app"], "minutes": r["minutes"]} for r in rows], [x for r in rows for x in r["seqs"]]
+
+    def inputs(self, given: list[dict | None], frames: list[int]) -> dict:
+        """这一天的资料是总账里的哪几版：写各小时的总结时用的（given），和算各 App 分钟数的帧（frames）。"""
+        return _together(given, SUMMED, timed=frames)
 
     def prompt(self, apps: list[dict], blocks: bool = True) -> str:
         """blocks：带不带各小时的时间块。"""
@@ -435,7 +502,7 @@ def due(conn: Connection, now: datetime) -> tuple[list[Hour], list[Day]]:
     return hours, days
 
 
-_FAILED = "SELECT * FROM screen_summaries WHERE level = %s AND error IS NOT NULL ORDER BY t_start, source_id"
+_FAILED = f"SELECT {_ROW} FROM screen_summaries WHERE level = %s AND error IS NOT NULL ORDER BY t_start, source_id"
 
 
 def to_retry(conn: Connection, level: str) -> list[Hour | Day]:
@@ -446,31 +513,60 @@ def to_retry(conn: Connection, level: str) -> list[Hour | Day]:
 
 # ───────────── 喂给模型、查回答、存 ─────────────
 
+# named、shown：那一行自己说的，它一定用了哪几版、看了哪几帧的图（describe.recorded）
+_DESCRIBED_FROM = ("SELECT source_id, ext_id AS name, inputs, frame_seqs AS named, image_seqs AS shown FROM public.screen_descriptions"
+                   " WHERE (source_id, ext_id) IN (SELECT * FROM unnest(%s::text[], %s::text[]))")
+_SUMMED_FROM = "SELECT source_id, t_start AS name, inputs, ARRAY[seq] AS named FROM public.screen_summaries WHERE level = 'hour' AND day = %s"
+
+
+def _given(conn: Connection | Cursor, period: Hour | Day) -> list[dict | None]:
+    """这一小时用到的各段描述、这一天用到的各小时总结，写它们时用了哪几版（inputs）。说不出来的是 None：037 以前写的，记的不能用（describe.recorded、possible），
+    或者表里已经不是手上这一次写的了。"""
+    if isinstance(period, Hour):
+        level, used = DESCRIBED, {(s["source_id"], s["ext_id"]): (s["described_at"], s) for s in period.segs if _described(s)}
+        rows = conn.execute(_DESCRIBED_FROM, ([s for s, _ in used], [x for _, x in used])).fetchall() if used else []
+    else:
+        level, used = SUMMED, {(h["source_id"], h["t_start"]): (h["summarized_at"], h) for h in period.hours if h["summary"] is not None}
+        rows = conn.execute(_SUMMED_FROM, (period.day,)).fetchall() if used else []
+    have = {(r["source_id"], r["name"]): r for r in rows}
+    given = [describe.recorded(r["inputs"], written, r["named"], r.get("shown")) if (r := have.get(k)) else None for k, (written, _) in used.items()]
+    seqs = sorted({n for x in given if x for n in x["seqs"]})
+    records = {r["seq"]: r for r in conn.execute(describe.RECORDS, (seqs,)).fetchall()} if seqs else {}
+    return [x if x and describe.possible(x, level, u["t_start"], u["t_end"], records) else None for x, (_, u) in zip(given, used.values())]
+
+
 def request(conn: Connection | Cursor, period: Hour | Day, model: str) -> tuple[str, dict]:
     """（提示词，要存的一行：回答的几项先空着）。"""
-    apps = None
+    text, row, frames = _asked(conn, period, model)
+    given = _given(conn, period)
+    return text, {**row, "inputs": period.inputs(given) if isinstance(period, Hour) else period.inputs(given, frames)}
+
+
+def _asked(conn: Connection | Cursor, period: Hour | Day, model: str) -> tuple[str, dict, list[int]]:
+    """（提示词，要存的一行，还没有 inputs；天：各 App 的分钟数从哪几帧算的）。"""
+    apps, frames = None, []
     if isinstance(period, Hour):   # seq：第一段的第一帧；只有备忘：第一条备忘
         text, seq = period.prompt(), period.segs[0]["frame_seqs"][0] if period.segs else period.memos[0]["record_seq"]
     else:
-        apps = period.apps(conn)
+        apps, frames = period.apps(conn)
         text, seq = period.prompt(apps), period.hours[0]["seq"]
     row = {"source_id": period.source_id, "level": period.level, "t_start": period.t_start, "t_end": period.t_end,
            "day": period.day, "tz_offset_min": _offset(period.tz), "seq": seq, "basis": _basis(text),
            "summary": None, "blocks": None, "entities": None, "done": None, "open": None, "timeline": None,
            "apps": apps, "error": None, "model": model, "prompt": PROMPT_VERSION, "usage": None, "took_ms": 0}
-    return text, row
+    return text, row, frames
 
 
-def fitted(period: Hour | Day, text: str, apps: list[dict] | None, vision: Vision, budget: tuple[int, str] | None = None) -> str:
-    """真发给模型的那一份。放得下就是 text（request 给的，basis 照它算：换个型号，写好的照样作数）；放不下（vision.room）：
+def fitted(period: Hour | Day, text: str, apps: list[dict] | None, vision: Vision, budget: tuple[int, str] | None = None) -> tuple[str, int | None]:
+    """（真发给模型的那一份，小时只列了最长的几段；都列了是 None）。放得下就是 text（request 给的，basis 照它算：换个型号，写好的照样作数）；放不下（vision.room）：
     小时只列最长的几段，能列几段列几段；天不带时间块。少了什么都写在里面。"""
     room = vision.room(*(budget or (MAX_TOKENS, "none")))
     if vision.tokens(text) <= room:
-        return text
+        return text, None
     if isinstance(period, Day):
-        return period.prompt(apps, blocks=False)
+        return period.prompt(apps, blocks=False), None
     most = bisect_right(range(1, len(period.segs)), room, key=lambda n: vision.tokens(period.prompt(n)))
-    return period.prompt(most)
+    return period.prompt(most), most
 
 
 def _day(conn: Connection | Cursor, day: date) -> Day | None:
@@ -484,16 +580,15 @@ def stands(conn: Connection | Cursor, r: dict) -> bool:
     now = next(iter(_hours(conn, [r["t_start"]])), None) if r["level"] == "hour" else _day(conn, r["day"])
     if now is None:
         return False
-    _, row = request(conn, now, r["model"])
+    _, row, _ = _asked(conn, now, r["model"])
     return all(row[k] == r[k] for k in ("source_id", "t_start", "t_end", "day", "tz_offset_min", "seq", "basis", "apps"))
 
 
-_JSON = ("blocks", "timeline", "apps", "usage")
-_COLS = ("source_id", "level", "t_start", "t_end", "day", "tz_offset_min", "seq", "basis", "summary", "blocks",
-         "entities", "done", "open", "timeline", "apps", "error", "model", "prompt", "usage", "took_ms")
-_STORE = (f"INSERT INTO screen_summaries ({', '.join(_COLS)}) VALUES ({', '.join(f'%({c})s' for c in _COLS)})"
+_JSON = ("blocks", "timeline", "apps", "usage", "inputs")
+_STORE = (f"INSERT INTO screen_summaries ({', '.join(_COLS)}, inputs) VALUES ({', '.join(f'%({c})s' for c in _COLS)},"
+          " %(inputs)s::jsonb || jsonb_build_object('at', now()))"      # describe.recorded
           " ON CONFLICT (source_id, level, t_start) DO UPDATE SET "
-          + ", ".join(f"{c} = EXCLUDED.{c}" for c in _COLS[3:]) + ", summarized_at = now()")
+          + ", ".join(f"{c} = EXCLUDED.{c}" for c in (*_COLS[3:], "inputs")) + ", summarized_at = now()")
 
 
 def store(conn: Connection, row: dict) -> bool:
@@ -524,7 +619,7 @@ def sources(conn: Connection | Cursor, period: Hour | Day) -> list[str]:
 def docs(cur: Cursor, source_id: str, start: datetime) -> list[tuple[dict, str, str]]:
     """起点在 [start, start + 10 分钟) 里的总结，给全文和向量用：（像一条记录的头，标题，正文）。头里的 sources 是写它用到的每一个来源。"""
     out = []
-    for r in cur.execute("SELECT *, summary_sources(level, day, t_start, t_end) AS sources FROM screen_summaries WHERE source_id = %s AND t_start >= %s AND t_start < %s"
+    for r in cur.execute(f"SELECT {_ROW}, summary_sources(level, day, t_start, t_end) AS sources FROM screen_summaries WHERE source_id = %s AND t_start >= %s AND t_start < %s"
                          " AND summary IS NOT NULL ORDER BY level, t_start",
                          (source_id, start, start + screen.BUCKET)).fetchall():
         head = {"source_id": source_id, "kind": HOUR if r["level"] == "hour" else DAY, "ext_id": ext_id(r["t_start"]),
@@ -595,7 +690,7 @@ def write_diaries(conn: Connection, folder: Path) -> list[tuple[str, str]]:
 
 def _write_diary(conn: Connection, folder: Path, day: date) -> None:
     """这一天的日记文件整个换掉（先写临时文件、落盘，再改名）；这一天一条总结都没有了就删掉。"""
-    rows = conn.execute("SELECT * FROM screen_summaries WHERE day = %s ORDER BY level = 'hour', t_start, source_id",
+    rows = conn.execute(f"SELECT {_ROW} FROM screen_summaries WHERE day = %s ORDER BY level = 'hour', t_start, source_id",
                         (day,)).fetchall()
     path, tmp = folder / f"{day}.md", folder / f".{day}.md.tmp"
     folder.mkdir(parents=True, exist_ok=True)
@@ -629,10 +724,10 @@ def starts(cur: Cursor, touched: list[tuple[str, datetime]]) -> set[tuple[str, d
 # ───────────── 投影器 ─────────────
 
 # 碰到的这些 10 分钟要重看哪几行（ScreenSummariesProjector.flush）
-_HOURS_AT = ("SELECT * FROM screen_summaries s WHERE s.level = 'hour' AND EXISTS (SELECT 1 FROM unnest(%s::timestamptz[]) b(t)"
+_HOURS_AT = (f"SELECT {_ROW} FROM screen_summaries s WHERE s.level = 'hour' AND EXISTS (SELECT 1 FROM unnest(%s::timestamptz[]) b(t)"
              " WHERE s.t_start < b.t + %s AND s.t_end > b.t OR mod(s.tz_offset_min, 60) <> 0"
              " AND s.t_start < date_trunc('hour', b.t, 'UTC') + interval '1 hour' AND s.t_end > date_trunc('hour', b.t, 'UTC')) ORDER BY s.t_start")
-_DAYS_AT = ("SELECT * FROM screen_summaries s WHERE s.level = 'day' AND (s.day = ANY(%s) OR EXISTS (SELECT 1 FROM unnest(%s::timestamptz[]) b(t)"
+_DAYS_AT = (f"SELECT {_ROW} FROM screen_summaries s WHERE s.level = 'day' AND (s.day = ANY(%s) OR EXISTS (SELECT 1 FROM unnest(%s::timestamptz[]) b(t)"
             " WHERE s.t_start < b.t + %s AND s.t_end > b.t)) ORDER BY s.t_start")
 
 

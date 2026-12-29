@@ -21,9 +21,9 @@ from local_helper.secretary import GATEWAY, SERVER
 from local_helper.vision import Vision
 
 DAY = ms("2026-12-01T08:00:00")
-# 不比的列：自增的编号、写的时间、随机的向量、扫名字的先后（只定先扫哪行）
+# 不比的列：自增的编号、写的时间、随机的向量、扫名字的先后（只定先扫哪行）、写那一次给了模型什么（inputs：带着写的时间，照那时候到了的帧；own_inputs 另外看）
 SKIP = {"id", "chunk_id", "event_id", "at", "embedding", "first_seq", "pos", "created_at", "described_at", "transcribed_at", "summarized_at",
-        "scanned_at", "took_ms"}
+        "scanned_at", "took_ms", "inputs"}
 
 
 class Picky(FakeEmbedder):
@@ -337,12 +337,22 @@ def idle(env, *workers) -> None:
     raise AssertionError("后台活停不下来")
 
 
+def own_inputs(env) -> None:
+    """inputs 两回可以不一样，但每一行的都是写这一行时记的，这一行自己的帧都在里面，没有说不全的。"""
+    with env.pool.connection() as conn:
+        for q in ("SELECT inputs, described_at AS written, frame_seqs AS own FROM screen_descriptions",
+                  "SELECT inputs, summarized_at AS written, CASE level WHEN 'hour' THEN ARRAY[seq] ELSE '{}' END AS own FROM screen_summaries"):
+            for r in conn.execute(q).fetchall():
+                assert describe.recorded(r["inputs"], r["written"]) and set(r["own"]) <= set(r["inputs"]["seqs"]) and r["inputs"]["gaps"] == []
+
+
 def checked_tables(env, delivered):
     """Compare durable results across replays and meter each description against its own HTTP request.
 
     A late frame in the preceding hour can remove repeated text from a rebuilt
     prompt. Same deliberately makes the description independent of that history.
     """
+    own_inputs(env)
     rows = tables(env)
     descriptions = []
     for encoded in rows["screen_descriptions"]:

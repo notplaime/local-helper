@@ -2,6 +2,8 @@
 
 [5.5 分层验收](../docs/5.5-验收.md)分别衡量资料、加工和回答。[基线任务](https://github.com/shabi640/local-helper/issues/1)与[最终验收](https://github.com/shabi640/local-helper/issues/16)登记实际证据。本目录已有报告均保留原有版本和统计范围。
 
+The [memory evaluation set](memory/README.md) for 5.5 holds the questions, their evidence and the holdout split. The [guide](../docs/memory-evaluation.md) covers checking, confirming and private questions. The set is separate from the replay reports below.
+
 > 当前离线选集与接入说明见[第五阶段收尾](../docs/秘书五阶段收尾.md)。
 
 [baseline.json](baseline.json) 冻结旧版检索干预，[baseline.py](baseline.py) 仅供旧提交复现。[inventory.json](inventory.json) 保存主线、未合并分支和旧报告所属的 Git 对象。[report.json](report.json) 保留第一阶段结果。不同题集或不同统计口径不能直接比较总分。

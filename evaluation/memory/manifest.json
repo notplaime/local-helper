@@ -1,0 +1,487 @@
+{
+  "version": 1,
+  "status": "candidate",
+  "confirmation": {
+    "confirmed": 0,
+    "pending": 42
+  },
+  "counts": {
+    "questions": 42,
+    "event_groups": 10,
+    "records": 119
+  },
+  "matrix": {
+    "first_occurrence": {
+      "dev": 3,
+      "holdout": 2
+    },
+    "cross_source": {
+      "dev": 4,
+      "holdout": 2
+    },
+    "decision": {
+      "dev": 3,
+      "holdout": 2
+    },
+    "identity": {
+      "dev": 4,
+      "holdout": 2
+    },
+    "reversal": {
+      "dev": 3,
+      "holdout": 2
+    },
+    "execution": {
+      "dev": 3,
+      "holdout": 2
+    },
+    "gap": {
+      "dev": 3,
+      "holdout": 2
+    },
+    "permission": {
+      "dev": 3,
+      "holdout": 2
+    }
+  },
+  "files": {
+    "dev/boiler.jsonl": {
+      "sha256": "6231d85fcb16e79daf88486005ffa79cec5b16ef324061a87d26fd6f115beed3",
+      "records": 11
+    },
+    "dev/careful-hands.jsonl": {
+      "sha256": "a8bffda970810f6a92fe842ba8f853d9c34feb6949c0aaf31ae74e138200cee4",
+      "records": 11
+    },
+    "dev/skerrow.jsonl": {
+      "sha256": "c3740e48f21a086b1fea9ff1cb36bbd988fb58edef107f101f739dcc9966698b",
+      "records": 11
+    },
+    "dev/strides.jsonl": {
+      "sha256": "222f90bda7cf349c828d519550026437d27a8b3ea4962c5368f6e0ef1adac4f0",
+      "records": 11
+    },
+    "dev/tamsin.jsonl": {
+      "sha256": "82924c4cc377ae8b936076ffff0466f18847647bd1aedc6ca99871841c23a8ef",
+      "records": 10
+    },
+    "dev/tidewater.jsonl": {
+      "sha256": "09542a41385fc0ae3ece25ccb78b1bd7e2e5ded0df7b14fbd7f32810caf01a51",
+      "records": 16
+    },
+    "dev/questions.json": {
+      "sha256": "f32ca00aae9a354b9bf7709fca8f9f59253ae2e818f12b2b3ef37af75f9c02cb",
+      "questions": 26
+    },
+    "holdout/idris.jsonl": {
+      "sha256": "ede838ed09d2ed5c98e0b77181916c6ec6f071dc23d70179c9636e4b67dce090",
+      "records": 11
+    },
+    "holdout/lanternwick.jsonl": {
+      "sha256": "ec2372932df56a69d219a53aa89f8c9b87f3163a2230d3edc6c057de1644a1e1",
+      "records": 16
+    },
+    "holdout/mossgrove.jsonl": {
+      "sha256": "b5b7d7f2f1a4ee2443b287020502479a24cff678a1b5b2f98793a8b16f6adf4d",
+      "records": 12
+    },
+    "holdout/paperwing.jsonl": {
+      "sha256": "def3dba2f21a7743bc9abdc514d6456beb794c6158dc66a8e9b5a0d44612499b",
+      "records": 10
+    },
+    "holdout/questions.json": {
+      "sha256": "68123f05c670a301d68451442affe6d5725e74810380041248c81e7a9f660379",
+      "questions": 16
+    }
+  },
+  "groups": {
+    "boiler": {
+      "split": "dev",
+      "questions": [
+        "d24",
+        "d25",
+        "d26"
+      ]
+    },
+    "careful-hands": {
+      "split": "dev",
+      "questions": [
+        "d20",
+        "d21",
+        "d22",
+        "d23"
+      ]
+    },
+    "skerrow": {
+      "split": "dev",
+      "questions": [
+        "d14",
+        "d15",
+        "d16",
+        "d17"
+      ]
+    },
+    "strides": {
+      "split": "dev",
+      "questions": [
+        "d18",
+        "d19"
+      ]
+    },
+    "tamsin": {
+      "split": "dev",
+      "questions": [
+        "d09",
+        "d10",
+        "d11",
+        "d12",
+        "d13"
+      ]
+    },
+    "tidewater": {
+      "split": "dev",
+      "questions": [
+        "d01",
+        "d02",
+        "d03",
+        "d04",
+        "d05",
+        "d06",
+        "d07",
+        "d08"
+      ]
+    },
+    "idris": {
+      "split": "holdout",
+      "questions": [
+        "h05",
+        "h06",
+        "h07",
+        "h08"
+      ]
+    },
+    "lanternwick": {
+      "split": "holdout",
+      "questions": [
+        "h01",
+        "h02",
+        "h03",
+        "h04"
+      ]
+    },
+    "mossgrove": {
+      "split": "holdout",
+      "questions": [
+        "h12",
+        "h13",
+        "h14",
+        "h15",
+        "h16"
+      ]
+    },
+    "paperwing": {
+      "split": "holdout",
+      "questions": [
+        "h09",
+        "h10",
+        "h11"
+      ]
+    }
+  },
+  "questions": {
+    "d01": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "first_occurrence",
+      "digest": "be993ba55c975c073caa956076bd37bf16ae5ba01fcbf455d8c7ff96fbfa3346",
+      "confirmed": false
+    },
+    "d02": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "first_occurrence",
+      "digest": "40bca792f5b7e3cf12272be56840d3ca76a1cc4194c61ded3369c5d98f2a6035",
+      "confirmed": false
+    },
+    "d03": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "decision",
+      "digest": "96b64d376a4df06302358a6006be8e13ae8d05726e0e11ab5015d988cbb4f3e5",
+      "confirmed": false
+    },
+    "d04": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "execution",
+      "digest": "8de395a16a67acab62c98f039d8df9cefccb5cccbc525cf1b29d2db0588f50ad",
+      "confirmed": false
+    },
+    "d05": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "execution",
+      "digest": "c2e96243826a27fd0f0f483197ce77b9d2d6bb3c3ede9980fc79e0c03c2e014e",
+      "confirmed": false
+    },
+    "d06": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "reversal",
+      "digest": "6132f069938f2cf8cdc8be4a2feff610a4239623ff97e356d8aae47b02b63882",
+      "confirmed": false
+    },
+    "d07": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "gap",
+      "digest": "537a1603526640785a4a5a8cc56bc9bd77b0b92ab48719f2ac67b131d0952df5",
+      "confirmed": false
+    },
+    "d08": {
+      "split": "dev",
+      "group": "tidewater",
+      "category": "permission",
+      "digest": "2cfc59274b9f88ee0e8f3c02f0b43def5708383e82aa25895001a4590b9a9d16",
+      "confirmed": false
+    },
+    "d09": {
+      "split": "dev",
+      "group": "tamsin",
+      "category": "identity",
+      "digest": "f791f650f4f5eb1a4f978b7c02c1dbd9c0b34acc8e6d0198520ce8c9f8e3c061",
+      "confirmed": false
+    },
+    "d10": {
+      "split": "dev",
+      "group": "tamsin",
+      "category": "identity",
+      "digest": "ac075da74394ec8d252c6d069b4645055497bdc45507e26953ed0d26f90024c4",
+      "confirmed": false
+    },
+    "d11": {
+      "split": "dev",
+      "group": "tamsin",
+      "category": "identity",
+      "digest": "8606effe43baf1a81a56815ce0a0d5fb8104354c98cb89f7759da885aeb3e628",
+      "confirmed": false
+    },
+    "d12": {
+      "split": "dev",
+      "group": "tamsin",
+      "category": "reversal",
+      "digest": "4ac7dc51bf70066ee17480f9e51a134b7e73e14bae6660e59e4b63d61cfc34a7",
+      "confirmed": false
+    },
+    "d13": {
+      "split": "dev",
+      "group": "tamsin",
+      "category": "execution",
+      "digest": "86c02819fde414e935fc85339b5cf4a249cb2099148fde0b2e2916729a3a42d2",
+      "confirmed": false
+    },
+    "d14": {
+      "split": "dev",
+      "group": "skerrow",
+      "category": "gap",
+      "digest": "813fb2a968d20193453bd36bab91e90a3f76b65d0d772362f359d243039df700",
+      "confirmed": false
+    },
+    "d15": {
+      "split": "dev",
+      "group": "skerrow",
+      "category": "cross_source",
+      "digest": "7cd85f93fce8f64783c3a462766458b329fe58e9a31c8802a1d762f35e1fefbe",
+      "confirmed": false
+    },
+    "d16": {
+      "split": "dev",
+      "group": "skerrow",
+      "category": "permission",
+      "digest": "8d1dfae2d6056ceacf69869b4d5da24f51d2b96e981be969f9857e93e3912a35",
+      "confirmed": false
+    },
+    "d17": {
+      "split": "dev",
+      "group": "skerrow",
+      "category": "first_occurrence",
+      "digest": "227f5dbaebcf4fc2d55436871e57c826a0f7ac688aa3fb6fbc64f867605c2bf3",
+      "confirmed": false
+    },
+    "d18": {
+      "split": "dev",
+      "group": "strides",
+      "category": "gap",
+      "digest": "7e8c4fb363dbd88ddf5c505ca3b625d7581d43ed6bf666d5fe83a766db67632e",
+      "confirmed": false
+    },
+    "d19": {
+      "split": "dev",
+      "group": "strides",
+      "category": "cross_source",
+      "digest": "0398b565505891273f8e574bb75958a8d1578da90c6ea2eb75ef759de7ea932c",
+      "confirmed": false
+    },
+    "d20": {
+      "split": "dev",
+      "group": "careful-hands",
+      "category": "identity",
+      "digest": "9ddb34b8b49638400ca21221414dcf754296328174759fb051f79cbb550dde2f",
+      "confirmed": false
+    },
+    "d21": {
+      "split": "dev",
+      "group": "careful-hands",
+      "category": "cross_source",
+      "digest": "cb276a6b628042eff61bc4565c25ac030a7a302e4e29d495c480833acfbc206c",
+      "confirmed": false
+    },
+    "d22": {
+      "split": "dev",
+      "group": "careful-hands",
+      "category": "decision",
+      "digest": "f7ea7158067ffd99762a49fc115ba0cba33bedaa1886666d307089b574041e18",
+      "confirmed": false
+    },
+    "d23": {
+      "split": "dev",
+      "group": "careful-hands",
+      "category": "reversal",
+      "digest": "75dea009c75c1c10db6d86afc6e54821ec050b3f4d3708fd2accac37e46bfd34",
+      "confirmed": false
+    },
+    "d24": {
+      "split": "dev",
+      "group": "boiler",
+      "category": "decision",
+      "digest": "1d7f622d753d1742e6622068c0758552784ed739489f23cda9dde19613856b88",
+      "confirmed": false
+    },
+    "d25": {
+      "split": "dev",
+      "group": "boiler",
+      "category": "permission",
+      "digest": "615a11801387279803570e875ac936440008de54c3ae54b58bb4967dcfd9806b",
+      "confirmed": false
+    },
+    "d26": {
+      "split": "dev",
+      "group": "boiler",
+      "category": "cross_source",
+      "digest": "7f6f6846545a1a31183a6cfcbeefd3993805780659f99145b94fc6b0cd552c2c",
+      "confirmed": false
+    },
+    "h01": {
+      "split": "holdout",
+      "group": "lanternwick",
+      "category": "decision",
+      "digest": "7debb9f015a7335b2ed90fce9402a72198938f6a9e4b54924257f8534a12c21c",
+      "confirmed": false
+    },
+    "h02": {
+      "split": "holdout",
+      "group": "lanternwick",
+      "category": "execution",
+      "digest": "fe274f136f6267aff7df13f70d5c01c75cb5a58edea77e732cf358fcf2d18ec1",
+      "confirmed": false
+    },
+    "h03": {
+      "split": "holdout",
+      "group": "lanternwick",
+      "category": "reversal",
+      "digest": "5da6559a16f2be43f9d51ef0b26c9f67ca0f363c0b07c0bea2b38777b9c152bb",
+      "confirmed": false
+    },
+    "h04": {
+      "split": "holdout",
+      "group": "lanternwick",
+      "category": "cross_source",
+      "digest": "e84ccb0cacb72287e744003e94cc08ba6c6695c78fa37c2f5b1aa22ce77ac48f",
+      "confirmed": false
+    },
+    "h05": {
+      "split": "holdout",
+      "group": "idris",
+      "category": "identity",
+      "digest": "956b5bd1d4cedb2576b0ede9b2c83b289d6a21e6b3ea4638b8de2db3191babf8",
+      "confirmed": false
+    },
+    "h06": {
+      "split": "holdout",
+      "group": "idris",
+      "category": "identity",
+      "digest": "e829b33d6bd070349cb0f618eb7e2207cab82325dd04321b601fc0d39ad82677",
+      "confirmed": false
+    },
+    "h07": {
+      "split": "holdout",
+      "group": "idris",
+      "category": "permission",
+      "digest": "33141df889e06b5154cecdb63a95215f4da4cf9c5b848907281b2165366825c7",
+      "confirmed": false
+    },
+    "h08": {
+      "split": "holdout",
+      "group": "idris",
+      "category": "decision",
+      "digest": "055ff1991819454fb597282ce3fff34e0b2ab245bc07228acdeebfa0baf88830",
+      "confirmed": false
+    },
+    "h09": {
+      "split": "holdout",
+      "group": "paperwing",
+      "category": "first_occurrence",
+      "digest": "d6e37dd312ed7127b2645934904ffd6b5575b26df029426c2e9fbbbc41a50313",
+      "confirmed": false
+    },
+    "h10": {
+      "split": "holdout",
+      "group": "paperwing",
+      "category": "cross_source",
+      "digest": "31cf11dd7b6d8516ad4dbaaac2f017cde7d388da73e2f1c3cd39b02455c6bd04",
+      "confirmed": false
+    },
+    "h11": {
+      "split": "holdout",
+      "group": "paperwing",
+      "category": "execution",
+      "digest": "867566b0fd763fffd5ba1a93f866bd8004b48d66abfbc1aef7f833b665d43583",
+      "confirmed": false
+    },
+    "h12": {
+      "split": "holdout",
+      "group": "mossgrove",
+      "category": "reversal",
+      "digest": "cc49eabe58852f241f8e39670c77f37a809f40f5cf63b68ab6848b2179d1a31f",
+      "confirmed": false
+    },
+    "h13": {
+      "split": "holdout",
+      "group": "mossgrove",
+      "category": "gap",
+      "digest": "c59882c344d6212eb0af29235e985a778a051058ae98cf606d9480a4398a31f7",
+      "confirmed": false
+    },
+    "h14": {
+      "split": "holdout",
+      "group": "mossgrove",
+      "category": "gap",
+      "digest": "4c1094dc37608122bd4473ada2603150a9b39cce9cf2c838d66d4ead9bcf6604",
+      "confirmed": false
+    },
+    "h15": {
+      "split": "holdout",
+      "group": "mossgrove",
+      "category": "first_occurrence",
+      "digest": "8e09482930e8f960d626720b0d119d468db7caa240c373079be97573b34b5dbf",
+      "confirmed": false
+    },
+    "h16": {
+      "split": "holdout",
+      "group": "mossgrove",
+      "category": "permission",
+      "digest": "760bdf8402a69c25d1f5271bba4c4a27b82d9bc877a2a8784661153b35b7e0da",
+      "confirmed": false
+    }
+  }
+}

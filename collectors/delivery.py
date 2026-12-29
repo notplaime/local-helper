@@ -65,7 +65,9 @@ def deliver(save: Save, state: dict, items: list[Item], settle: Settle, today: s
 
 def _batch(save: Save, state: dict, items: list[Item], settle: Settle, today: str) -> tuple[dict, dict]:
     """Records and the bookmark that covers exactly these items take effect together. Refused items go to `stuck` and the
-    others are sent again. A batch that is too large is halved; one record that is still too large has a file that is."""
+    others are sent again. Only two answers refuse an item: a list of records, and a file that is too large, which the client names
+    (`UploadError.blob`). Anything else that is too large is halved. One record that still does not fit ends the run before it: the limit or
+    the bookmark beside it may be the reason, and both can change."""
     why = {i.key: i.why for i in items if i.why}
     refused = {i.key: "payload over 512 KiB" for i in items if i.record and payload_bytes(i.record["payload"]) > MAX_PAYLOAD_BYTES}
     while True:
@@ -80,13 +82,13 @@ def _batch(save: Save, state: dict, items: list[Item], settle: Settle, today: st
             return now, {k: receipt[k] for k in ("new", "same", "refused")}
         except UploadError as e:
             bad = e.body.get("bad") if e.status == 422 and isinstance(e.body, dict) else None
-            if e.status == 413 and len(sent) > 1:
+            if e.status == 413 and (having := [i.key for i in sent if e.blob in i.files]):
+                refused |= dict.fromkeys(having, "a file is over the size limit")
+            elif e.status == 413 and len(sent) > 1:
                 half = len(items) // 2
                 state, first = _batch(save, state, items[:half], settle, today)
                 state, second = _batch(save, state, items[half:], settle, today)
                 return state, {k: first[k] + second[k] for k in first}
-            if e.status == 413 and sent and sent[0].files:
-                refused[sent[0].key] = "a file is over the size limit"
             elif bad and bad[0]["line"] > 1:            # line 1 is the batch header
                 refused |= {sent[b["line"] - 2].key: b["error"] for b in bad}
             else:                                       # not about single records: nothing was stored, the bookmark did not move

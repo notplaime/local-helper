@@ -418,7 +418,7 @@ After every answer below, nothing from that request is stored and the bookmark i
 | bookmark-changed | 409 | `{"error":"bookmark_changed","sources":["mac:example"]}` | Only for a batch with `if_cursors`. Ask for the bookmark again, then merge or stop (section 6) |
 | bookmark-protected | 409 | `{"error":"bookmark_protected","sources":["mac:example-guarded"]}` | Only for a batch without `if_cursors`. Stop. Another collector protects its entry in this bookmark (section 6). Sending the batch again does not help. Keep the same source id and use a collector that sends the condition. Do not change the id to get around this: only a source that really is another one gets its own id, chosen on purpose and confirmed separately by the owner (section 3) |
 | missing-file | 409 | `{"error":"missing_blobs","missing":["<sha256>"]}` | Upload the listed files, then send the same batch again |
-| batch-too-large | 413 | `{"detail":"这批太大，请拆小"}` | Send fewer records per batch |
+| batch-too-large | 413 | `{"detail":"这批太大，请拆小"}` | Send fewer records per batch. One record that does not fit alone may fit later: the bookmark is in the batch too, and the limit can change. End with an error before it, or keep it in `stuck` and try it again on every run |
 | no-source | 422 | `{"detail":[{"type":"missing","loc":["header","Local-Helper-Source"],"msg":"Field required"}]}` | Stop. The file upload does not name its source, whatever the size of the file. The collector has a defect or is older than the server |
 | file-too-large | 413 | `{"detail":"文件太大"}` | Name the item in `stuck` |
 | bad-records | 422 | `{"error":"bad_batch","detail":"第 3 行：缺少 t_event_ms","bad":[{"line":3,"error":"缺少 t_event_ms"}]}` | Move the listed records to `stuck` and send the others. Line 1 is the header, so the first record is line 2 |
@@ -427,6 +427,8 @@ After every answer below, nothing from that request is stored and the bookmark i
 | wrong-fingerprint | 422 | `{"error":"hash_mismatch","expected":"<sha256>","actual":"<sha256>"}` | The bytes changed on the way. Send the request again |
 | malformed-address | 422 | `{"detail":"指纹必须是 64 位小写十六进制"}` | Stop. The collector has a defect |
 | server-error | 500 | `{"detail":"接口出错，原因在 data/logs/api.log"}` | End with an error. The next run continues from the bookmark |
+
+Two answers have the status 413. Only the request that was refused tells them apart: in this repository the client names the file in `UploadError.blob`. That a record has files does not mean that one of them was too large.
 
 Two answers have the status 403. With `error`, the user has not allowed the source. With only `detail`, the token may not write. When a batch is refused as `not_authorized`, `bookmark_changed`, or `bookmark_protected`, the files it references are removed too, unless a stored record uses them. Before the next delivery, ask again which files are missing.
 
@@ -472,7 +474,7 @@ Tests without a file name are in `tests/test_collector_contract.py`.
 | Authorization (7) | `test_what_a_write_token_can_do`, `tests/test_authorization.py::test_no_durable_copy_when_collection_or_retention_is_withdrawn`, `tests/test_authorization.py::test_one_refused_source_refuses_the_whole_batch`, `tests/test_authorization.py::test_a_file_must_say_whose_it_is` |
 | Backfill (8) | `test_backfill_keeps_the_live_position_and_the_current_version`, `test_window_backfill` |
 | Four situations (9) | `test_four_situations`, `test_snapshot_failed_scan_is_not_a_deletion`, `test_snapshot_a_locked_card_may_have_changed` |
-| Failures (10) | `test_failure_table`, `test_every_example_sets_one_refused_item_aside`, `test_every_example_stops_when_the_whole_batch_is_refused`, `test_no_answer_at_all`, `test_interrupted_at_every_batch`, `test_killed_before_the_answer`, `tests/test_authorization.py::test_a_file_uploaded_before_the_refusal_goes_with_it` |
+| Failures (10) | `tests/test_delivery.py::test_only_the_refused_file_or_a_listed_record_is_a_reason_to_go_on_without_an_item`, `tests/test_session_replay.py::test_a_line_that_fits_in_no_batch_waits_for_the_server_and_is_not_passed`, `test_failure_table`, `test_every_example_sets_one_refused_item_aside`, `test_every_example_stops_when_the_whole_batch_is_refused`, `test_no_answer_at_all`, `test_interrupted_at_every_batch`, `test_killed_before_the_answer`, `tests/test_authorization.py::test_a_file_uploaded_before_the_refusal_goes_with_it` |
 | Erasure (11) | `test_erased_items_stay_erased`, `tests/test_erase.py::test_only_versions_inside_the_window` |
 | Increasing ids | `test_ids_gaps_a_bad_row_and_a_purge`, `test_ids_too_large_is_set_aside`, `test_ids_started_again_stops`, `test_ids_unreadable_library` |
 | Time window | `test_window_overlap_edits_and_late_items`, `test_window_a_bad_item_and_a_bad_answer` |

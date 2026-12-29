@@ -1,4 +1,5 @@
 """Codex-style session files: an inventory of what they show. It reads invented samples only and delivers nothing (#42).
+collectors/session_replay.py delivers what it finds, also from invented samples only (#43).
 
   inventory(folder, ["aurora.jsonl"], ["/synthetic/aurora"])
 
@@ -6,16 +7,16 @@ Declaration (docs/collector-contract.md, section 2)
   Reads         `SYNTHETIC.tsv` in the folder, then those of the named files that it lists with selected projects only. The folder is
                 never listed, and no path found inside a session is opened
   Permission    read access to that folder. Reading real sessions needs the user's `collect` and `retain` decisions for the source
-                (docs/authorization.md). This module asks for none, so it must not be pointed at real ones: that is #43
+                (docs/authorization.md). This module asks for none, so it must not be pointed at real ones
   Backfill      every line still in the file
   Identity      `id` in the first line names the session. The lines have no id of their own. A line number is a position, not an
-                identity, so no `ext_id` is offered here (#27)
-  Modification  not followed: every call reads the whole file (#43)
-  Deletion      not followed (#43)
+                identity, so no `ext_id` is offered here (#27). session_replay.py makes one from the time
+  Modification  not followed: every call reads the whole file. session_replay.py stops if a line that it has read is another one
+  Deletion      not followed
   Time          `timestamp` of each line. `Z` gives the instant but not the local offset, which is then missing
   Cost          every file it opens in full, in memory
   Upstream      no fixed version. The line types below come from general knowledge of the format and were never compared with a real
-                file. #43 has to do that first
+                file. That has to be done before a real one is read
 
 Which files are opened
   Each line of `SYNTHETIC.tsv` is a SHA-256, a file name, and every project that has lines in the file, separated by tabs. A file is
@@ -25,8 +26,8 @@ Which files are opened
   least one project, each an absolute folder without `..` and not `/`. Empty lines are skipped. Nothing else is checked for a file that is
   not opened: it may be missing or have other bytes.
   Whoever made the samples wrote this list, and it holds for exactly these bytes. That is enough for invented files. It is no permission,
-  and real sessions have no such list: their project is known only from their content, and it can change on any line. #43 needs its
-  own check. If the list is wrong, the file has been read by the time its content shows it. Then the file is refused at its first
+  and real sessions have no such list: their project is known only from their content, and it can change on any line. They need a
+  check of their own. If the list is wrong, the file has been read by the time its content shows it. Then the file is refused at its first
   line, or the lines outside the selection leave references only.
 
 What is taken from a line, by `type` and `payload.type`. Everything else in a known line is only counted, in `unmapped` (see Event):

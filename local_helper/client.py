@@ -24,9 +24,12 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class UploadError(Exception):
-    def __init__(self, status: int, body):
+    """blob：没收的是哪一个文件（指纹），只有 put_blob 抛的有。None：没收的是别的请求（问书签、问缺哪些文件、送这一批），或者抛的人没说。
+    413 要靠它分清是这个文件太大还是这一批太大；body 里的说明是给人看的。"""
+
+    def __init__(self, status: int, body, blob: str | None = None):
         super().__init__(f"HTTP {status}: {body}")
-        self.status, self.body = status, body
+        self.status, self.body, self.blob = status, body, blob
 
     @property
     def retryable(self) -> bool:
@@ -93,13 +96,13 @@ class Client:
         self.http = http or httpx.Client(base_url=base_url, timeout=120, trust_env=False)
         self.headers = {"Authorization": f"Bearer {token}"}
 
-    def _check(self, r: httpx.Response) -> dict:
+    def _check(self, r: httpx.Response, blob: str | None = None) -> dict:
         if r.status_code >= 400:
             try:
                 body = r.json()
             except ValueError:
                 body = r.text
-            raise UploadError(r.status_code, body)
+            raise UploadError(r.status_code, body, blob)
         return r.json()
 
     @classmethod
@@ -125,7 +128,7 @@ class Client:
         headers = {**self.headers, "Local-Helper-Source": source}
         if mime:
             headers["Content-Type"] = mime
-        self._check(self.http.put(f"/v1/blobs/sha256:{sha}", content=data, headers=headers))
+        self._check(self.http.put(f"/v1/blobs/sha256:{sha}", content=data, headers=headers), sha)
         return sha
 
     def upload(self, records: list[dict], blobs: dict[str, tuple[bytes, str | None]] | None = None,
